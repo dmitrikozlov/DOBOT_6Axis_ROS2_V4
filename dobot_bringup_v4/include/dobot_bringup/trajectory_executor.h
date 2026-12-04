@@ -162,7 +162,10 @@ public:
                                   const std::array<double, 6> &hi,
                                   const std::array<double, 6> &ctrl_target);
     static constexpr double kStartFaultDeg = 0.05;
-    static constexpr double kStartWatchS = 0.5;   // how long into a stream it is checked
+    // How long into a stream it is checked. The faults seen left within 80 ms.
+    // Later, a joint turning round at speed carries the controller's target a
+    // little past the commands (0.06 deg at 20 deg/s, 480 ms in, 2026-12-04).
+    static constexpr double kStartWatchS = 0.2;
     static constexpr double kMovjWaitS = 1.0;     // longest hold on the first point behind a MovJ
 
     // Arrival: true once every joint's offset from the last point has stayed

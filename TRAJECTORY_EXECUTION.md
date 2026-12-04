@@ -136,11 +136,13 @@ MoveIt (plan_only)
    - Sends `Stop()` and aborts when the feed is more than 100 ms old: the arm would be moving
      unwatched. A packet's age is the time since it arrived plus how late it was read, from
      its `controller_timer` stamp, so packets queued in the socket count as old.
-   - For the first 0.5 s, checks that the controller's own target (`q_target`) stays within
+   - For the first 0.2 s, checks that the controller's own target (`q_target`) stays within
      0.05° of the range of the commands sent so far and its target before the stream. On the
-     CR5 it sometimes leaves it at once: every joint toward 0° by the same fraction of its
-     angle, or, after `Stop()` on a stream whose arm had arrived, one joint against the
-     commanded direction. The controller raises its own alarm (225, 227) within ~75 ms. The
+     CR5 it sometimes leaves it at once (every case so far within 80 ms): every joint toward
+     0° by the same fraction of its angle, or, after `Stop()` on a stream whose arm had
+     arrived, one joint against the commanded direction. The window is short because the
+     controller's target follows the commands with a lag and runs a little past a joint that
+     turns round at speed (0.06° at 20°/s). The controller raises its own alarm (225, 227) within ~75 ms. The
      driver stops sending and aborts with what the target did, how far into the stream and
      the controller's uptime, and logs the last commands. It sends no `Stop()` and does not
      retry: the alarm and the `ClearError` after it are what reset the controller.
