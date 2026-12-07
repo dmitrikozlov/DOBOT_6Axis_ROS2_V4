@@ -133,6 +133,16 @@ MoveIt (plan_only)
      warning, and one that loses them continues on the feed with the same `t`. All of it is in
      `cycle_clock.h/.cpp` and the `cycle_clock_` branches of `TrajectoryExecutor`, to remove
      once Dobot gives a supported way.
+   - With `servo_shaper_hz` above 0, each command is a ZVD input shaper's output: the
+     trajectory at t, t − T/2 and t − T, T the damped period of a resonance at that frequency,
+     weighted 1 : 2K : K² (K = exp(−ζπ/√(1−ζ²)), ζ = 0.04, the CR5's), so the ringing each
+     copy starts cancels the others'. The controller does the same for MovJ (Start/Stop
+     suppression); ServoJ bypasses it. Every trajectory ends T later, on the same first and
+     last points; speeds and accelerations are weighted averages of the plan's, so never above
+     them. The CR5 rings at 5.9–8.1 Hz depending on pose; `tools/protocol_tests/ring_hz.py`
+     measures it. A harvest cycle's approaches replayed at harvest speed, shaped at 6.4 Hz
+     (2026-12-07, `fjt_replay.py --shape-hz 6.4`), gave 0.11–0.15 m/s² flange acceleration in
+     4–8 Hz instead of 0.81–1.45, 0.03–0.13 s longer to standstill.
    - Sends `Stop()` and aborts when the feed is more than 100 ms old: the arm would be moving
      unwatched. A packet's age is the time since it arrived plus how late it was read, from
      its `controller_timer` stamp, so packets queued in the socket count as old.
@@ -209,6 +219,7 @@ Added to the `dobot_bringup_ros2` node:
 | `goal_time_tolerance` | 1.0 | Time (s) after the last point to arrive in, when the goal's `goal_time_tolerance` is 0 |
 | `halt_decel_mm_s2` | 2000.0 | Tool deceleration (mm/s²) of the halt a cancel starts during a stream |
 | `hold_s` | 1.0 | How long (s) the stream holds a goal's last point after arrival, so a goal starting there continues the segment; 0: no hold |
+| `servo_shaper_hz` | 0.0 | Shape every trajectory against a resonance at this frequency (ZVD); 0: no shaping |
 
 ## Action Server Interface
 

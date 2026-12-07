@@ -265,7 +265,7 @@ void TrajectoryExecutor::loadTrajectory(
     state_ = State{};
     if (!timestamps_.empty())
     {
-        state_.total_duration = timestamps_.back();
+        state_.total_duration = timestamps_.back() + shaper_.delay_s.back();
     }
 }
 
@@ -355,7 +355,7 @@ bool TrajectoryExecutor::append(const trajectory_msgs::msg::JointTrajectory &tra
     // The goal that called this watches state_ from now on.
     std::array<double, 6> held = state_.desired;
     state_ = State{};
-    state_.total_duration = pending_times_.back();
+    state_.total_duration = pending_times_.back() + shaper_.delay_s.back();
     state_.desired = held;
     return true;
 }
@@ -407,11 +407,49 @@ std::array<double, 6> TrajectoryExecutor::interpolateAt(double t) const
     return interpolate(t);
 }
 
+TrajectoryExecutor::Shaper TrajectoryExecutor::zvd(double hz)
+{
+    Shaper s;
+    if (hz <= 0.0)
+        return s;
+    const double root = std::sqrt(1.0 - kShaperDamping * kShaperDamping);
+    const double k = std::exp(-kShaperDamping * kPi / root);
+    const double half = 0.5 / (hz * root);      // half the damped period
+    const double sum = (1.0 + k) * (1.0 + k);
+    s.delay_s = {0.0, half, 2.0 * half};
+    s.weight = {1.0 / sum, 2.0 * k / sum, k * k / sum};
+    return s;
+}
+
+void TrajectoryExecutor::setShaper(double hz)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    shaper_ = zvd(hz);
+    if (hz > 0.0)
+        RCLCPP_INFO(kLogger, "Streams shaped against %.2f Hz (ZVD): each trajectory ends "
+                    "%.0f ms later", hz, shaper_.delay_s.back() * 1e3);
+}
+
+// The commanded position at trajectory time t: the trajectory at each of the
+// shaper's delays, weighted. Caller must hold mutex_.
+std::array<double, 6> TrajectoryExecutor::interpolate(double t) const
+{
+    std::array<double, 6> result{};
+    for (size_t i = 0; i < shaper_.weight.size(); i++)
+    {
+        if (shaper_.weight[i] == 0.0)
+            continue;
+        const auto p = pointAt(t - shaper_.delay_s[i]);
+        for (size_t j = 0; j < 6; j++)
+            result[j] += shaper_.weight[i] * p[j];
+    }
+    return result;
+}
+
 // MoveIt trajectories have waypoints at irregular time intervals.
-// The servo loop sends commands at a fixed rate (every 20ms at 50Hz).
 // Linearly interpolate joint positions (degrees) at time t between
 // the two surrounding trajectory waypoints.  Caller must hold mutex_.
-std::array<double, 6> TrajectoryExecutor::interpolate(double t) const
+std::array<double, 6> TrajectoryExecutor::pointAt(double t) const
 {
     // Caller must hold mutex_.
     if (joints_deg_.empty())
@@ -724,7 +762,7 @@ void TrajectoryExecutor::servoLoop()
                 pending_ = false;
                 holding_ = false;
                 settling_ = false;
-                total_duration = timestamps_.back();
+                total_duration = timestamps_.back() + shaper_.delay_s.back();
                 base = iteration;
                 traj_start = std::chrono::steady_clock::now();
                 final_sent = false;

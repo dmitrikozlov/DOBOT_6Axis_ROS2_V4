@@ -605,3 +605,93 @@ TEST(FeedLag, ResetStartsAgain)
     lag.reset();
     EXPECT_NEAR(lag.update(9000.0, 1008), 0.0, 1e-9);
 }
+
+// --- ZVD shaper ---------------------------------------------------------------
+
+TEST(TrajectoryExecutorShaper, WeightsAndDelays)
+{
+    auto none = TrajectoryExecutor::zvd(0.0);
+    EXPECT_EQ(none.weight[0], 1.0);
+    EXPECT_EQ(none.weight[1] + none.weight[2], 0.0);
+    EXPECT_EQ(none.delay_s[2], 0.0);
+
+    auto s = TrajectoryExecutor::zvd(6.4);
+    EXPECT_NEAR(s.weight[0] + s.weight[1] + s.weight[2], 1.0, 1e-12);
+    double period = 1.0 / (6.4 * std::sqrt(1.0 - 0.04 * 0.04));   // damped
+    EXPECT_NEAR(s.delay_s[1], period / 2, 1e-12);
+    EXPECT_NEAR(s.delay_s[2], period, 1e-12);
+}
+
+TEST(TrajectoryExecutorShaper, EndsAPeriodLaterOnTheSamePoints)
+{
+    auto exec = makeExecutor();
+    exec->setShaper(6.4);
+    exec->loadTrajectory(makeTrajectory({
+        {{0, 0, 0, 0, 0, 0}, 0.0},
+        {{90 * kDeg2Rad, 0, 0, 0, 0, 0}, 2.0},
+    }));
+    auto s = TrajectoryExecutor::zvd(6.4);
+    EXPECT_NEAR(exec->getState().total_duration, 2.0 + s.delay_s[2], kTol);
+    EXPECT_NEAR(exec->interpolateAt(0.0)[0], 0.0, kTol);
+    EXPECT_LT(exec->interpolateAt(2.0)[0], 90.0 - 1.0);              // still moving
+    EXPECT_NEAR(exec->interpolateAt(2.0 + s.delay_s[2])[0], 90.0, kTol);
+    // Inside the ramp: the ramp behind by the weighted delay
+    double lag = s.weight[1] * s.delay_s[1] + s.weight[2] * s.delay_s[2];
+    EXPECT_NEAR(exec->interpolateAt(1.0)[0], 45.0 * (1.0 - lag), kTol);
+}
+
+// The residual ringing of a mode at hz, damping 0.04, driven by the
+// acceleration of the commanded joint 1 over a constant-speed move.
+static double residualRinging(TrajectoryExecutor &exec, double end, double hz)
+{
+    const double w = 2 * M_PI * hz, zeta = 0.04, dt = 0.0005;
+    double y = 0, v = 0, prev = 0, prev_vel = 0, peak = 0;
+    for (double t = 0; t < end + 2.0; t += dt)
+    {
+        double q = exec.interpolateAt(t)[0];
+        double vel = (q - prev) / dt;
+        double acc = t > 0 ? (vel - prev_vel) / dt : 0.0;
+        prev = q;
+        prev_vel = vel;
+        v += (-acc - 2 * zeta * w * v - w * w * y) * dt;
+        y += v * dt;
+        if (t > end + 0.05)
+            peak = std::max(peak, std::abs(y));
+    }
+    return peak;
+}
+
+TEST(TrajectoryExecutorShaper, CancelsTheResonance)
+{
+    auto traj = makeTrajectory({
+        {{0, 0, 0, 0, 0, 0}, 0.0},
+        {{30 * kDeg2Rad, 0, 0, 0, 0, 0}, 0.5},
+    });
+    auto plain = makeExecutor();
+    plain->loadTrajectory(traj);
+    auto shaped = makeExecutor();
+    shaped->setShaper(6.4);
+    shaped->loadTrajectory(traj);
+    double before = residualRinging(*plain, 0.5, 6.4);
+    double after = residualRinging(*shaped, shaped->getState().total_duration, 6.4);
+    EXPECT_GT(before, 0.0);
+    EXPECT_LT(after, 0.01 * before);
+}
+
+// The CR5 rings at 5.9-8.1 Hz depending on pose, so one shaper must cover a
+// mode off its frequency. A mode 1 Hz above: ZVD leaves ~5 %, ZV ~24 %.
+TEST(TrajectoryExecutorShaper, CoversAModeOffItsFrequency)
+{
+    auto traj = makeTrajectory({
+        {{0, 0, 0, 0, 0, 0}, 0.0},
+        {{30 * kDeg2Rad, 0, 0, 0, 0, 0}, 0.5},
+    });
+    auto plain = makeExecutor();
+    plain->loadTrajectory(traj);
+    auto shaped = makeExecutor();
+    shaped->setShaper(6.4);
+    shaped->loadTrajectory(traj);
+    double before = residualRinging(*plain, 0.5, 7.4);
+    double after = residualRinging(*shaped, shaped->getState().total_duration, 7.4);
+    EXPECT_LT(after, 0.08 * before);
+}

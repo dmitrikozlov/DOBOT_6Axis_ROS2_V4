@@ -366,6 +366,10 @@ kServiceEnableFTSensor = this->create_service<dobot_msgs_v4::srv::EnableFTSensor
     this->declare_parameter("hold_s", 1.0);
     double holdS = this->get_parameter("hold_s").as_double();
     trajectory_executor_->setHold(holdS);
+    // A ZVD input shaper against the arm's resonance at this frequency (0: none):
+    // each trajectory then ends one damped period of it later.
+    this->declare_parameter("servo_shaper_hz", 0.0);
+    trajectory_executor_->setShaper(this->get_parameter("servo_shaper_hz").as_double());
 
     std::string fjtActionName =
         "/" + robotType + "_group_controller/follow_joint_trajectory";

@@ -106,6 +106,23 @@ public:
     bool append(const trajectory_msgs::msg::JointTrajectory &traj,
                 const GoalTolerance &tolerance);
     bool isHolding() const { return holding_; }
+
+    // A ZVD input shaper against a resonance at hz: each command is the
+    // trajectory at t, t - T/2 and t - T, T the resonance's damped period,
+    // weighted 1 : 2K : K^2 so that the ringing each starts cancels the
+    // others', as the controller's Start/Stop suppression does for MovJ.
+    // Every trajectory then ends T later, on the same first and last points.
+    // hz <= 0: no shaping. Set before streaming.
+    struct Shaper
+    {
+        std::array<double, 3> delay_s{0.0, 0.0, 0.0};
+        std::array<double, 3> weight{1.0, 0.0, 0.0};
+    };
+    // The CR5's damping ratio (tap test, 2026-10-30); the weights barely
+    // depend on it (0.25 / 0.50 / 0.25 at 0, 0.32 / 0.49 / 0.19 at 0.08).
+    static constexpr double kShaperDamping = 0.04;
+    static Shaper zvd(double hz);
+    void setShaper(double hz);
     // The point being held (deg), valid while isHolding().
     std::array<double, 6> heldPoint() const;
     // Stop holding: the stream ends without Stop(), the arm being at rest.
@@ -186,7 +203,8 @@ public:
 private:
     void servoLoop();
     void fail(const std::string &msg);
-    std::array<double, 6> interpolate(double t) const;  // caller must hold mutex_
+    std::array<double, 6> interpolate(double t) const;  // caller must hold mutex_; shaped
+    std::array<double, 6> pointAt(double t) const;      // caller must hold mutex_; unshaped
 
     std::shared_ptr<CRCommanderRos2> commander_;
     std::thread thread_;
@@ -202,6 +220,7 @@ private:
     uint64_t movj_id_ = 0;               // start(): the MovJ the stream starts behind
     std::atomic<bool> halt_requested_{false};
     double halt_decel_mm_s2_ = 2000.0;   // tool deceleration of a halt
+    Shaper shaper_;                      // none unless setShaper()
     mutable std::mutex mutex_;  // guards trajectory data and state_
 
     // Trajectory data — stored in degrees (Dobot convention)
