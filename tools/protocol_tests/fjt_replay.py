@@ -7,7 +7,11 @@ controller's target (q_target) at every feed packet, on times rebuilt from
 resampled every 20 ms as drover sends them. --stretch k stretches every move;
 --match START END stretches each to the duration of the move in that window
 with the same place in order (the MovJ replay), so both run the same path in
-the same time. Recordings (rec_ports.py, imu_record.py) go to --out, and each
+the same time. --shape-hz shapes each move against a resonance at that
+frequency (--shaper zv: two copies of the move half a damped period apart,
+zvd: three), as the controller's Start/Stop suppression does for MovJ; each
+move then ends half a period (zv) or a period (zvd) later. Recordings
+(rec_ports.py, imu_record.py) go to --out, and each
 move start appends "<monotonic s> <tag><k>:<phase>" to --out/marks.txt.
 
 Dry run by default; --run sends the goals. The arm must be enabled, still,
@@ -41,13 +45,27 @@ def load_rows(session, start, end):
     return rows, t, q, qd
 
 
-def path(rows, stretch):
-    """(times from 0, joint positions deg) every PERIOD over the move's rows."""
+def shaper(kind, hz, zeta):
+    """(delays s, weights) of a ZV or ZVD input shaper for a mode at hz with damping zeta."""
+    if not hz:
+        return [0.0], [1.0]
+    K = math.exp(-zeta * math.pi / math.sqrt(1 - zeta ** 2))
+    half = 0.5 / (hz * math.sqrt(1 - zeta ** 2))
+    if kind == 'zv':
+        return [0.0, half], [1 / (1 + K), K / (1 + K)]
+    return [0.0, half, 2 * half], [1 / (1 + K) ** 2, 2 * K / (1 + K) ** 2, K ** 2 / (1 + K) ** 2]
+
+
+def path(rows, stretch, shape=([0.0], [1.0])):
+    """(times from 0, joint positions deg) every PERIOD over the move's rows, shaped."""
     _, _, _, kept, th = rigid_model(rows)
     q = np.array([[float(r['q_target_%d' % i]) for i in range(1, 7)] for r in kept])
     ts = (th - th[0]) * stretch
-    grid = np.append(np.arange(0.0, ts[-1], PERIOD), ts[-1])
-    return grid, np.stack([np.interp(grid, ts, q[:, j]) for j in range(6)], 1)
+    end = ts[-1] + shape[0][-1]
+    grid = np.append(np.arange(0.0, end, PERIOD), end)
+    # np.interp holds the first and last positions outside the move
+    return grid, sum(w * np.stack([np.interp(grid - d, ts, q[:, j]) for j in range(6)], 1)
+                     for d, w in zip(*shape))
 
 
 def main():
@@ -58,6 +76,9 @@ def main():
     p.add_argument('--stretch', type=float, default=1.0)
     p.add_argument('--match', type=float, nargs=2, metavar=('START', 'END'))
     p.add_argument('--out', help='session the replay is recorded in (default SESSION)')
+    p.add_argument('--shape-hz', type=float, default=0.0, help='0 = no shaping')
+    p.add_argument('--shaper', choices=('zv', 'zvd'), default='zvd')
+    p.add_argument('--damping', type=float, default=0.04, help="the mode's damping ratio")
     p.add_argument('--tag', default='s')
     p.add_argument('--dwell', type=float, default=1.5, help='s between moves')
     p.add_argument('--run', action='store_true')
@@ -78,7 +99,7 @@ def main():
     for k, ((a, b), s) in enumerate(zip(found, stretch)):
         under = [n for m, n in marks if m <= t[a + 1]]
         name = '%s%02d:%s' % (args.tag, k, under[-1] if under else '-')
-        grid, qs = path(rows[max(a - 2, 0):b + 3], s)
+        grid, qs = path(rows[max(a - 2, 0):b + 3], s, shaper(args.shaper, args.shape_hz, args.damping))
         plan.append((name, grid, qs))
         print('%-28s %5.2f s -> %5.2f s (x%.2f), %d points' % (
             name, t[b] - t[a], grid[-1], s, len(grid)))
