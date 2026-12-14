@@ -1701,23 +1701,8 @@ void CRRobotRos2::executeTrajectory(
     // Monitor loop: publish feedback; a cancel halts along the path and the
     // feedback goes on until the arm has stopped.
     rclcpp::Rate feedback_rate(20.0);  // 20 Hz feedback
-    bool halting = false;
-    while (rclcpp::ok() && trajectory_executor_->isRunning())
+    auto publish_feedback = [&]()
     {
-        // The goal is over once the arm has arrived (or the stream failed),
-        // though the stream may go on holding the last point.
-        {
-            auto now_state = trajectory_executor_->getState();
-            if (now_state.done || !now_state.error_msg.empty())
-                break;
-        }
-        if (goal_handle->is_canceling() && !halting)
-        {
-            trajectory_executor_->halt();
-            halting = true;
-        }
-
-        // Publish feedback.
         auto state = trajectory_executor_->getState();
         auto feedback = std::make_shared<FollowJointTrajectory::Feedback>();
         feedback->header.stamp = this->now();
@@ -1738,9 +1723,32 @@ void CRRobotRos2::executeTrajectory(
         feedback->actual.time_from_start = feedback->desired.time_from_start;
         feedback->error.time_from_start = feedback->desired.time_from_start;
         goal_handle->publish_feedback(feedback);
+    };
+    bool halting = false;
+    while (rclcpp::ok() && trajectory_executor_->isRunning())
+    {
+        // The goal is over once the arm has arrived (or the stream failed),
+        // though the stream may go on holding the last point.
+        {
+            auto now_state = trajectory_executor_->getState();
+            if (now_state.done || !now_state.error_msg.empty())
+                break;
+        }
+        if (goal_handle->is_canceling() && !halting)
+        {
+            trajectory_executor_->halt();
+            halting = true;
+        }
+
+        publish_feedback();
 
         feedback_rate.sleep();
     }
+
+    // A halt's last feedback is the held point (desired velocity zero), where
+    // the next trajectory must start.
+    if (halting && rclcpp::ok())
+        publish_feedback();
 
     // Shutting down: a result can no longer be sent.
     if (!rclcpp::ok())
