@@ -181,11 +181,13 @@ def skew(v):
     return S - np.swapaxes(S, -1, -2)
 
 
-def rigid_model(rows):
-    """What a rigid arm following the plan would put on an accelerometer at the TCP:
-    host times, the specific force in the tool frame (m/s^2), and M (N x 3 x 3) with
+def rigid_model(rows, up=(0.0, 0.0, 1.0)):
+    """Return what a rigid arm following the plan would put on an accelerometer at the TCP.
+
+    Host times, the specific force in the tool frame (m/s^2), and M (N x 3 x 3) with
     which a point r (m, tool frame) off the TCP adds M r (alpha x r + w x (w x r)); then the
-    rows without repeats and their times on the same clock."""
+    rows without repeats and their times on the same clock. up is the upward unit vector in
+    the arm's base frame: (0, 0, -1) for a hanging arm."""
     import numpy as np
     c = np.array([float(r['controller_timer']) for r in rows])
     h = np.array([float(r['host_t']) for r in rows])
@@ -215,7 +217,7 @@ def rigid_model(rows):
     U, _, Vt = np.linalg.svd(Rbt)
     Rbt = U @ Vt                    # back to rotations
     acc = np.gradient(np.gradient(pos, tc, axis=0), tc, axis=0)
-    f_base = acc + np.array([0.0, 0.0, 9.81])
+    f_base = acc + 9.81 * np.asarray(up)
     f_tool = np.einsum('nji,nj->ni', Rbt, f_base)
     dR = np.gradient(Rbt, tc, axis=0)
     W = np.einsum('nji,njk->nik', Rbt, dR)           # R^T dR = [w]x, w in the tool frame
