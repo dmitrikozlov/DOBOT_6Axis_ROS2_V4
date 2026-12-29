@@ -4,7 +4,7 @@
 Moves as movj_replay.py. Each becomes one goal through the driver: the
 controller's target (q_target) at every feed packet, on times rebuilt from
 4 ms cycle counts (swing_ladder.rigid_model, no host jitter), stretched and
-resampled every 20 ms as drover sends them. --stretch k stretches every move;
+resampled every 24 ms as drover sends them. --stretch k stretches every move;
 --match START END stretches each to the duration of the move in that window
 with the same place in order (the MovJ replay), so both run the same path in
 the same time. --shape-hz shapes each move against a resonance at that
@@ -33,7 +33,7 @@ import dobot_proto as dp  # noqa: E402
 from movj_replay import moves, read_marks  # noqa: E402
 from swing_ladder import rigid_model  # noqa: E402
 
-PERIOD = 0.02
+PERIOD = 0.024
 
 
 def load_rows(session, start, end):
@@ -46,7 +46,7 @@ def load_rows(session, start, end):
 
 
 def shaper(kind, hz, zeta):
-    """(delays s, weights) of a ZV or ZVD input shaper for a mode at hz with damping zeta."""
+    """Return the delays (s) and weights of a ZV or ZVD shaper for a mode at hz with damping zeta."""
     if not hz:
         return [0.0], [1.0]
     K = math.exp(-zeta * math.pi / math.sqrt(1 - zeta ** 2))
@@ -57,7 +57,7 @@ def shaper(kind, hz, zeta):
 
 
 def path(rows, stretch, shape=([0.0], [1.0])):
-    """(times from 0, joint positions deg) every PERIOD over the move's rows, shaped."""
+    """Return times from 0 and joint positions (deg) every PERIOD over the move's rows, shaped."""
     _, _, _, kept, th = rigid_model(rows)
     q = np.array([[float(r['q_target_%d' % i]) for i in range(1, 7)] for r in kept])
     ts = (th - th[0]) * stretch

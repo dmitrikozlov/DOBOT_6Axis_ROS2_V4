@@ -42,14 +42,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument('--ip', default=dp.DEFAULT_IP)
     p.add_argument('--out', required=True)
-    p.add_argument('--ports', default='65511', help='log ports, comma-separated')
+    p.add_argument('--ports', default='65511', help='log ports, comma-separated; empty for none')
     args = p.parse_args()
     os.makedirs(args.out, exist_ok=True)
     stop = []
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.append(True))
     threads = [threading.Thread(target=log_port, args=(args.ip, int(port), args.out, stop),
-                                daemon=True) for port in args.ports.split(',')]
+                                daemon=True) for port in filter(None, args.ports.split(','))]
     for t in threads:
         t.start()
     rt = dp.RealtimeReader(args.ip)
