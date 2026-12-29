@@ -735,9 +735,9 @@ void CRRobotRos2::backendTask()
     last_robot_mode_ = robot_mode;
 }
 
-bool CRRobotRos2::getJointState(double *point)
+bool CRRobotRos2::getJointState(double *point, std::chrono::steady_clock::time_point *time)
 {
-    return commander_->getCurrentJointStatus(point);
+    return commander_->getCurrentJointStatus(point, time);
 }
 
 bool CRRobotRos2::isEnable() const
@@ -750,9 +750,10 @@ bool CRRobotRos2::isConnected() const
     return commander_->isConnected();
 }
 
-bool CRRobotRos2::getToolVectorActual(double *val, int *user, int *tool)
+bool CRRobotRos2::getToolVectorActual(double *val, int *user, int *tool,
+                                      std::chrono::steady_clock::time_point *time)
 {
-    return commander_->getToolVectorActual(val, user, tool);
+    return commander_->getToolVectorActual(val, user, tool, time);
 }
 
 /*

@@ -61,6 +61,10 @@ which were fixed:
   case where `init()` was never called.
 - **Robot mode** widened from `uint16_t` to `uint64_t` to match the
   underlying field width.
+- **Joint state stamps** are the realtime packet's time, not the publish
+  time: its arrival less how long it waited in the socket, by the
+  controller's clock (`FeedLag`). A packet is published once; a stalled feed
+  publishes nothing rather than repeating a stamp.
 
 ### MoveIt configuration (CR5)
 - `cr5_moveit/config/joint_limits.yaml` populated with the actual CR5

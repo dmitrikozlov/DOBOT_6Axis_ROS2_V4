@@ -38,7 +38,8 @@ CRCommanderRos2::~CRCommanderRos2()
         thread_->join();
 }
 
-bool CRCommanderRos2::getCurrentJointStatus(double *joint)
+bool CRCommanderRos2::getCurrentJointStatus(double *joint,
+                                            std::chrono::steady_clock::time_point *time)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (real_time_stamp_.time_since_epoch().count() == 0 ||
@@ -46,10 +47,13 @@ bool CRCommanderRos2::getCurrentJointStatus(double *joint)
         return false;
     for (uint32_t i = 0; i < 6; i++)
         joint[i] = deg2Rad(real_time_data_->q_actual[i]);
+    if (time)
+        *time = packet_time_;
     return true;
 }
 
-bool CRCommanderRos2::getToolVectorActual(double *val, int *user, int *tool)
+bool CRCommanderRos2::getToolVectorActual(double *val, int *user, int *tool,
+                                          std::chrono::steady_clock::time_point *time)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (real_time_stamp_.time_since_epoch().count() == 0 ||
@@ -58,6 +62,8 @@ bool CRCommanderRos2::getToolVectorActual(double *val, int *user, int *tool)
     memcpy(val, real_time_data_->tool_vector_actual, sizeof(double) * 6);
     *user = real_time_data_->userCoordinate;
     *tool = real_time_data_->toolCoordinate;
+    if (time)
+        *time = packet_time_;
     return true;
 }
 
@@ -146,9 +152,11 @@ void CRCommanderRos2::recvTask()
                         }
                         *real_time_data_ = packet;
                         real_time_stamp_ = now;
-                        realtime_lag_ms_ = std::llround(feed_lag_.update(
+                        const std::chrono::duration<double, std::milli> lag(feed_lag_.update(
                             std::chrono::duration<double, std::milli>(now.time_since_epoch()).count(),
                             packet.controller_timer));
+                        packet_time_ = now - std::chrono::duration_cast<
+                            std::chrono::steady_clock::duration>(lag);
                         ++packet_count_;
                         if (packet_count_ - period_window_count_ >= kPeriodWindowPackets)
                         {
@@ -649,7 +657,6 @@ int64_t CRCommanderRos2::realtimeAgeMs() const
     if (real_time_stamp_.time_since_epoch().count() == 0)
         return -1;
     return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::steady_clock::now() - real_time_stamp_)
-               .count() +
-           realtime_lag_ms_;
+               std::chrono::steady_clock::now() - packet_time_)
+        .count();
 }

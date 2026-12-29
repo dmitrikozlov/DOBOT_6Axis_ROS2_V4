@@ -62,13 +62,23 @@ int main(int argc, char *argv[])
   auto ms = [](Clock::duration d) {
     return static_cast<long>(std::chrono::duration_cast<std::chrono::milliseconds>(d).count());
   };
+  // Stamps are the packet's time on the ROS clock, not the publish time: the
+  // arm camera's frames are placed with TF interpolated at their capture time.
+  auto ros_time = [&robot](Clock::time_point t) {
+    return robot->get_clock()->now() -
+           rclcpp::Duration(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t));
+  };
+  Clock::time_point published_packet{};
   auto next_publish = Clock::now();
   while (rclcpp::ok())
   {
     // Joint states only from fresh realtime data: without it nothing is
-    // published, so TF and MoveIt keep no pose rather than a made-up one.
-    if (robot->getJointState(position)) {
-      joint_state_msg.header.stamp = robot->get_clock()->now();
+    // published, so TF and MoveIt keep no pose rather than a made-up one. A
+    // packet already published is not sent again: TF drops a repeated stamp.
+    Clock::time_point packet_time;
+    if (robot->getJointState(position, &packet_time) && packet_time != published_packet) {
+      published_packet = packet_time;
+      joint_state_msg.header.stamp = ros_time(packet_time);
       joint_state_msg.header.frame_id = "dummy_link";
       for (uint32_t i = 0; i < 6; i++)
       {
@@ -79,8 +89,8 @@ int main(int argc, char *argv[])
 
     double val[6];
     int user = 0, tool = 0;
-    if (robot->getToolVectorActual(val, &user, &tool)) {
-      tool_vector_actual_msg.header.stamp = robot->get_clock()->now();
+    if (robot->getToolVectorActual(val, &user, &tool, &packet_time)) {
+      tool_vector_actual_msg.header.stamp = ros_time(packet_time);
       tool_vector_actual_msg.header.frame_id = "base_link";
       tool_vector_actual_msg.user = static_cast<int8_t>(user);
       tool_vector_actual_msg.tool = static_cast<int8_t>(tool);

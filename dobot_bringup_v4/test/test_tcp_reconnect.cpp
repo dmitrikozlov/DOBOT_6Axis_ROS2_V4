@@ -353,6 +353,54 @@ TEST(TcpRecvExact, IdleLinkReturnsFalseAndStaysConnected)
 }
 
 // ---------------------------------------------------------------------------
+// Packet time
+// ---------------------------------------------------------------------------
+
+// Joint states are stamped with the packet's time: a packet that sat in the
+// socket is as old as the controller's clock says, not as old as its arrival.
+TEST(CommanderPacketTime, AQueuedPacketKeepsItsControllerTime)
+{
+    Listener realtime(30004);
+    Listener dashboard(29999);
+    if (!realtime.bound() || !dashboard.bound())
+        GTEST_SKIP() << "ports 30004/29999 busy (a robot or another test run?)";
+
+    CRCommanderRos2 commander("127.0.0.1");
+    commander.init();
+    int sock = realtime.accept(2000);
+    ASSERT_GE(sock, 0) << "commander never opened the realtime link";
+    int dash = dashboard.accept(2000);
+
+    auto send = [&](uint64_t mode) {
+        RealTimeData packet{};
+        packet.len = sizeof(RealTimeData);
+        packet.test_value = 0x0123456789ABCDEFULL;
+        packet.robot_mode = mode;
+        packet.controller_timer = 1000;
+        ASSERT_EQ(::write(sock, &packet, sizeof(packet)), (ssize_t)sizeof(packet));
+        for (int i = 0; i < 200 && commander.getRealData().robot_mode != mode; i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        ASSERT_EQ(commander.getRealData().robot_mode, mode);
+    };
+    double joints[6];
+    std::chrono::steady_clock::time_point first, second;
+
+    send(5);
+    ASSERT_TRUE(commander.getCurrentJointStatus(joints, &first));
+    EXPECT_LT(std::chrono::steady_clock::now() - first, std::chrono::milliseconds(50));
+
+    // The same controller time 150 ms later: a packet that waited 150 ms
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    send(6);
+    ASSERT_TRUE(commander.getCurrentJointStatus(joints, &second));
+    EXPECT_LT(std::chrono::abs(second - first), std::chrono::milliseconds(1));
+
+    ::close(sock);
+    if (dash >= 0)
+        ::close(dash);
+}
+
+// ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 

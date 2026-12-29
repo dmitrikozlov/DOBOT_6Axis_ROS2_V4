@@ -160,10 +160,12 @@ public:
                                std::shared_ptr<dobot_msgs_v4::srv::EnableRobot::Response> response);
     void goalHandle();
     void backendTask();
-    bool getJointState(double *point);
+    // time, if given: the packet's time (CRCommanderRos2::getCurrentJointStatus)
+    bool getJointState(double *point, std::chrono::steady_clock::time_point *time = nullptr);
     bool isEnable() const;
     bool isConnected() const;
-    bool getToolVectorActual(double *val, int *user, int *tool);
+    bool getToolVectorActual(double *val, int *user, int *tool,
+                             std::chrono::steady_clock::time_point *time = nullptr);
 
 protected:
     /**

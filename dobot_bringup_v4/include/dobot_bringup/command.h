@@ -172,9 +172,10 @@ private:
     double packet_period_s_ = 0.0082;
     std::chrono::steady_clock::time_point period_window_start_{};
     uint64_t period_window_count_ = 0;
-    // Guarded by mutex_: how late the latest packet was read (ms).
+    // Guarded by mutex_: the latest packet's time on the steady clock, its
+    // arrival less how late it was read (packets queued in the socket).
     FeedLag feed_lag_;
-    int64_t realtime_lag_ms_ = 0;
+    std::chrono::steady_clock::time_point packet_time_{};
     std::atomic<bool> is_running_;
     std::unique_ptr<std::thread> thread_;
     std::shared_ptr<TcpClient> real_time_tcp_;
@@ -186,11 +187,13 @@ public:
     ~CRCommanderRos2();
     // Fills joint and returns true only if a valid realtime packet arrived in
     // the last kJointStateMaxAge; false if none ever did, or the link is down
-    // or stalled.
-    bool getCurrentJointStatus(double *joint);
+    // or stalled. time, if given: the packet's time (packet_time_).
+    bool getCurrentJointStatus(double *joint,
+                               std::chrono::steady_clock::time_point *time = nullptr);
     // Like getCurrentJointStatus: the active tool's pose (mm, deg) and the
     // active user and tool frames, only from fresh realtime data.
-    bool getToolVectorActual(double *val, int *user, int *tool);
+    bool getToolVectorActual(double *val, int *user, int *tool,
+                             std::chrono::steady_clock::time_point *time = nullptr);
     void recvTask();
     void init();
     bool callRosService(const std::string cmd, int32_t &err_id);
