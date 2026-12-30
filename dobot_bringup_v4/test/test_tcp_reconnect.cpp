@@ -309,6 +309,52 @@ TEST(CommanderReconnect, MisframedRealtimeBacksOffInsteadOfStorming)
         ::close(dash);
 }
 
+// A controller reboot leaves the dashboard socket half-open, and nothing shows
+// it until the first command is refused with a reset. When the uptime in the
+// feed goes back, recvTask must reconnect the dashboard before any command.
+TEST(CommanderReconnect, ControllerRebootReconnectsTheDashboard)
+{
+    Listener realtime(30004);
+    Listener dashboard(29999);
+    if (!realtime.bound() || !dashboard.bound())
+        GTEST_SKIP() << "ports 30004/29999 busy (a robot or another test run?)";
+
+    CRCommanderRos2 commander("127.0.0.1");
+    commander.init();
+    int dash = dashboard.accept(2000);
+    ASSERT_GE(dash, 0) << "commander never opened the dashboard link";
+
+    // Serve one packet on a fresh realtime connection, then drop it.
+    auto serve = [&](uint64_t run_time) {
+        int sock = realtime.accept(5000);
+        ASSERT_GE(sock, 0) << "commander never (re)opened the realtime link";
+        RealTimeData packet{};
+        packet.len = sizeof(RealTimeData);
+        packet.test_value = 0x0123456789ABCDEFULL;
+        packet.robot_mode = run_time;
+        packet.run_time = run_time;
+        ASSERT_EQ(::write(sock, &packet, sizeof(packet)), (ssize_t)sizeof(packet));
+        for (int i = 0; i < 200 && commander.getRealData().robot_mode != run_time; i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        ASSERT_EQ(commander.getRealData().run_time, run_time);
+        ::close(sock);
+    };
+
+    serve(100);
+    serve(101);  // a dropped link, same boot
+    int same_boot = dashboard.accept(500);
+    EXPECT_LT(same_boot, 0) << "dashboard reconnected without a reboot";
+    if (same_boot >= 0)
+        ::close(same_boot);
+
+    serve(5);  // uptime went back: rebooted
+    int new_boot = dashboard.accept(3000);
+    EXPECT_GE(new_boot, 0) << "dashboard kept its socket from the previous boot";
+    if (new_boot >= 0)
+        ::close(new_boot);
+    ::close(dash);
+}
+
 // A mid-packet stall must be reported as a hard framing failure, not as a
 // benign timeout: the bytes already consumed are gone, so the caller has to
 // drop the link rather than resume reading in the middle of a packet.

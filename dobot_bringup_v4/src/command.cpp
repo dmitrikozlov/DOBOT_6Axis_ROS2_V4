@@ -89,6 +89,7 @@ void CRCommanderRos2::recvTask()
             try
             {
                 RealTimeData packet;
+                bool rebooted = false;
                 if (real_time_tcp_->tcpRecvExact(&packet, sizeof(RealTimeData), kRealtimeRecvTimeoutMs))
                 {
                     realtime_timeouts = 0;
@@ -138,6 +139,8 @@ void CRCommanderRos2::recvTask()
 
                         auto now = std::chrono::steady_clock::now();
                         std::lock_guard<std::mutex> lock(mutex_);
+                        rebooted = real_time_stamp_.time_since_epoch().count() != 0 &&
+                                   packet.run_time < real_time_data_->run_time;
                         if (real_time_stamp_.time_since_epoch().count() != 0 &&
                             now - real_time_stamp_ > kRealtimeGapWarn)
                             RCLCPP_WARN(kLogger, "realtime packets: none for %ld ms",
@@ -186,6 +189,17 @@ void CRCommanderRos2::recvTask()
                     }
                     real_time_tcp_->disConnect();
                     realtime_timeouts = 0;
+                }
+
+                // The controller's uptime went back, so it rebooted, and the
+                // dashboard socket still points at the boot before: it looks up
+                // until a command is refused with a reset. Drop it so the block
+                // below reconnects before any command is sent.
+                if (rebooted)
+                {
+                    RCLCPP_WARN(kLogger, "controller rebooted: reconnecting the dashboard");
+                    std::lock_guard<std::mutex> lock(dash_mutex_);
+                    dash_board_tcp_->disConnect();
                 }
             }
             catch (const TcpClientException &err)
